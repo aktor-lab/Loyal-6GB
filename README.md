@@ -1,10 +1,15 @@
 # Loyal 6GB on CUDA
 
-**Aktor Lab** · [Niklas Lenz](https://github.com/Nipale-ai) and [Lasse](https://github.com/Maxrio9)
+**Aktor Lab** · [Niklas Lenz](https://github.com/Nipale-ai)
 
 Two small CUDA patches for [llama.cpp](https://github.com/ggml-org/llama.cpp) that change how the matrix-vector kernels read the weights of [LoyalAI's Loyal 6GB](https://huggingface.co/LoyalAI/loyal-6gb/tree/0508997ee518ecf7372cddf59200c83a694ab27f), plus a converter, an installer and checks. Both paths start with the same pinned build of llama.cpp and LoyalAI's own runtime patch.
 
 This is not an official LoyalAI or llama.cpp release. It contains patches, a converter and scripts. **It contains no model weights and no drafter weights.**
+
+> [!WARNING]
+> **Status.** The two patches are checked: with each patch the output was the same on 32 of 32 prompts as with the builds we had measured, on the cards named below (RTX 5060 Ti 16 GB and RTX 5090).
+> The complete installation path (`install.sh`, `verify.sh` and `start.sh` on a real GPU) has **not** been run end to end yet.
+> The drafter file offered today under the same name is **not** the file we tested (see "Optional drafter" below).
 
 | Path | Your model file | Patch | What it changes |
 |---|---|---|---|
@@ -12,7 +17,6 @@ This is not an official LoyalAI or llama.cpp release. It contains patches, a con
 | **B** | The same model repacked by you with `repack_q2.py` into Q2_0 (7,874,329,120 bytes) | `patches/q2.patch` (`--variant q2`) | Row grouping and prefetch for the Q2_0 kernel |
 
 **Use one patch per build.** The repacked file is not distributed here: you make it yourself from LoyalAI's original, and the installer checks the result by size and SHA-256.
-<!-- PLACEHOLDER-REPACK-LINK: if a repacked file is ever published, link it here with its SHA-256. Nothing is published as of this version. -->
 
 > [!IMPORTANT]
 > **Tested hardware only:** NVIDIA Blackwell, compute capability `12.0` (`sm_120`): RTX 5060 Ti 16 GB and RTX 5090, Linux, CUDA 13.3, GCC 14.2.
@@ -23,15 +27,14 @@ This is not an official LoyalAI or llama.cpp release. It contains patches, a con
 
 ## Quick Start
 
-### Option 1: 3-command install
+### Option 1: Install with the scripts
 
 ```bash
 git clone https://github.com/aktor-lab/Loyal-6GB.git && cd Loyal-6GB
 ./scripts/install.sh --variant tq1 --download-model   # checks hashes, builds the pinned engine with LoyalAI's runtime patch plus the tq1 patch, downloads and verifies the model
-./scripts/start.sh --variant tq1 --work-dir <work dir printed above> --model <model path printed above>
 ```
 
-`install.sh` prints the exact `start.sh` and `verify.sh` commands when it finishes. It needs Linux, git, curl, CMake, a C++ compiler, CUDA with `nvcc`, an NVIDIA GPU with compute capability `12.0` and free disk (20 GiB for path A, 30 GiB for path B). Add `--model-file <your copy>` instead of `--download-model` to reuse a `loyal-6gb.gguf` you already have (read only, hash checked).
+When it finishes, `install.sh` prints the exact `verify.sh` and `start.sh` commands for your work directory and model file. Run those two commands as printed. It needs Linux, git, curl, CMake, a C++ compiler, CUDA with `nvcc`, an NVIDIA GPU with compute capability `12.0` and free disk (20 GiB for path A, 30 GiB for path B). Add `--model-file /path/to/loyal-6gb.gguf` instead of `--download-model` to reuse a `loyal-6gb.gguf` you already have (read only, hash checked).
 
 Path B (repacked Q2_0 file) needs Python 3.10+ with `numpy`, `tqdm`, `pyyaml` and `requests` for the converter:
 
@@ -62,7 +65,7 @@ run ./scripts/verify.sh --smoke, and report the GPU, the llama.cpp commit, the m
 
 ## Settings that matter
 
-**Path A (TQ1_0): start the server with `GGML_TQ1K_RPW1=1` and `GGML_TQ1K_RPWN=4`.** These are the values we measured with. Without them the patch uses `RPW1=4` and `RPWN=2`: the output stays the same, but that is not what we measured and in a quick plausibility run on an RTX 5090 it decoded more slowly (about 23% slower without a drafter and about 7.5% slower with one; a plausibility figure, not a benchmark). `scripts/start.sh` sets both. `GGML_TQ1K=0` switches the patch's kernel off and returns to LoyalAI's kernel.
+**Path A (TQ1_0): start the server with `GGML_TQ1K_RPW1=1` and `GGML_TQ1K_RPWN=4`.** These are the values we measured with. Without them the patch uses `RPW1=4` and `RPWN=2`: the output stays the same, but those defaults are not what we measured. `scripts/start.sh` sets both. `GGML_TQ1K=0` switches the patch's kernel off and returns to LoyalAI's kernel.
 
 **Path B (Q2_0):** nothing to set. The patch has no runtime switch.
 
@@ -125,7 +128,7 @@ fi
 
 For a baseline, build a separate copy with only LoyalAI's runtime patch.
 
-**Optional drafter (DFlash2).** Append `--spec-type draft-dflash2 --model-draft "$draft" -ngld 99 --spec-draft-n-max 3` to the server command and set `draft` to your own copy of `Qwen3.8-27B-DFlash2-Q4_K_M.gguf` from [Inco AI's DFlash2 GGUF release](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2-GGUF). It is not included. The file we tested had SHA-256 `1a25c56858e1ebe93f2718ac1d49d1151f9323325c1bbfd6209370f4db131ebd`. On 18 December 2026 the file with that name on the publisher's page had a different hash (`d169ad335929adc0d77e10e2523f968f3e75f547637ad739b0a137ccde111b5f`); we have not tested that one.
+**Optional drafter (DFlash2).** Append `--spec-type draft-dflash2 --model-draft "$draft" -ngld 99 --spec-draft-n-max 3` to the server command and set `draft` to your own copy of `Qwen3.8-27B-DFlash2-Q4_K_M.gguf` from [Inco AI's DFlash2 GGUF release](https://huggingface.co/incoai/Qwen3.8-27B-DFlash2-GGUF). It is not included. The file we tested was at revision `51962825` of that repository (short commit id; the full id was not recorded) and had SHA-256 `1a25c56858e1ebe93f2718ac1d49d1151f9323325c1bbfd6209370f4db131ebd`. On 18 December 2026 the file with that name on the publisher's page had a different hash (`d169ad335929adc0d77e10e2523f968f3e75f547637ad739b0a137ccde111b5f`); we have not tested that one.
 
 ---
 

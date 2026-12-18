@@ -2,8 +2,10 @@
 
 These steps are for an agent (or a person) who wants to build, run and check Loyal 6GB with the Aktor Lab CUDA patches
 from this repository on their own NVIDIA GPU. `README.md` has the background and the measured numbers; this file is the
-checklist. Patches and converter by **Niklas Lenz (`Nipale-ai`)** and **Lasse (`Maxrio9`)** of Aktor Lab. Loyal 6GB is
+checklist. Patches and converter by **Niklas Lenz (`Nipale-ai`)** of Aktor Lab. Loyal 6GB is
 LoyalAI's model and llama.cpp is the base; this is not an official release of either.
+
+> **Status.** The two patches are checked: with each patch the output was the same on 32 of 32 prompts as with the builds we had measured, on an RTX 5060 Ti 16 GB and an RTX 5090. The complete installation path (`install.sh`, `verify.sh`, `start.sh` on a real GPU) has **not** been run end to end yet. The drafter file offered today under the same name is **not** the file we tested (see `README.md`, "Optional drafter").
 
 ## Rules that always apply
 
