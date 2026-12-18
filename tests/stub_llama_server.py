@@ -5,6 +5,7 @@ It answers /health and /v1/chat/completions with canned JSON so that scripts/ver
 scripts/start.sh can be tested without a GPU or a model. It reads --port from the command line.
 With STUB_DIFF=1 and GGML_TQ1K=0 in the environment it answers differently, to test the
 "same text with the kernel on and off" check.
+With STUB_ANSWER=<text> it answers <text> instead of 144, to test the warning when 144 is missing.
 """
 import json
 import os
@@ -45,7 +46,7 @@ def main():
         def do_POST(self):
             n = int(self.headers.get("Content-Length", "0"))
             self.rfile.read(n)
-            text = "144"
+            text = os.environ.get("STUB_ANSWER", "144")
             if os.environ.get("STUB_DIFF") == "1" and os.environ.get("GGML_TQ1K") == "0":
                 text = "145"
             self._send(200, {"choices": [{"message": {"content": text}}], "timings": {"predicted_per_second": 12.3}})

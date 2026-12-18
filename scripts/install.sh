@@ -6,7 +6,7 @@
 #   2. checks the machine (Linux, one NVIDIA GPU with compute capability 12.0, CUDA, disk space),
 #   3. clones llama.cpp at the pinned commit and downloads LoyalAI's runtime patch, hash checked,
 #   4. applies LoyalAI's patch, then exactly one patch from this repository,
-#   5. builds llama-server with the flags we measured with,
+#   5. builds llama-server with the build flags listed in the README,
 #   6. only if you ask: downloads or reuses the original model file (hash checked) and, for path B,
 #      converts it with repack_q2.py into a NEW file (size and hash checked).
 # It never uses sudo, never changes system settings, never overwrites or deletes an existing path,
@@ -41,12 +41,14 @@ Usage: ./scripts/install.sh --variant tq1|q2 [options]
 
 Options:
   --work-dir DIR        New directory for source, build and files. It must not exist.
-                        Default: ./work/<variant>-<date and time> inside this repository.
+                        Default: ./work/<variant>-<date and time> inside this repository; the default
+                        parent ./work is created if it is missing. An explicit --work-dir needs an existing parent.
   --model-file FILE     Use your existing copy of loyal-6gb.gguf (read only, SHA-256 checked).
   --download-model      Download loyal-6gb.gguf (6.16 GB) from the pinned Hugging Face revision.
   --create-venv         Path B only: create a Python venv in the work directory and install the
-                        converter's Python dependencies (numpy, tqdm, pyyaml, requests) from PyPI.
-                        This is the only step that fetches unpinned packages.
+                        checkout's gguf-py with its declared dependencies (the converter needs numpy,
+                        tqdm, pyyaml, requests) from PyPI. This is the only step that fetches
+                        unpinned packages.
   --python PATH         Python 3.10+ interpreter for the converter (default: python3).
   --jobs N              Parallel build jobs (default: 4).
   --no-build            Prepare and patch the source tree, but do not compile.
@@ -97,8 +99,10 @@ verify_sums_file "$ROOT_DIR"
 check_sha256 "$ROOT_DIR/patches/$VARIANT.patch" "$PATCH_SHA" "patches/$VARIANT.patch (pinned)"
 check_sha256 "$ROOT_DIR/repack_q2.py" "$REPACK_SHA256" "repack_q2.py (pinned)"
 
+WORK_IS_DEFAULT=0
 if [[ -z "$WORK" ]]; then
   WORK="$ROOT_DIR/work/$VARIANT-$(date +%Y%m%d-%H%M%S)"
+  WORK_IS_DEFAULT=1
 fi
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
 require_new_path "$WORK"
@@ -153,10 +157,21 @@ Stop. Do not work around this."
 fi
 
 parent="$(dirname "$WORK")"
-[[ -d "$parent" ]] || die "parent directory of the work directory does not exist: $parent"
-free="$(free_gib "$parent")"
-[[ "$free" -ge "$NEED_GIB" ]] || die "not enough free disk space in $parent: ${free} GiB free, ${NEED_GIB} GiB needed"
-info "disk:  ${free} GiB free in $parent (need $NEED_GIB)"
+space_dir="$parent"
+MAKE_DEFAULT_PARENT=0
+if [[ ! -d "$parent" ]]; then
+  # Only the default location may create its parent (./work in this repository, ignored by git).
+  # An explicit --work-dir keeps the strict rule: its parent must already exist.
+  if [[ "$WORK_IS_DEFAULT" -eq 1 && "$parent" == "$ROOT_DIR/work" && ! -e "$parent" && ! -L "$parent" ]]; then
+    MAKE_DEFAULT_PARENT=1
+    space_dir="$ROOT_DIR"
+  else
+    die "parent directory of the work directory does not exist (or is not a directory): $parent"
+  fi
+fi
+free="$(free_gib "$space_dir")"
+[[ "$free" -ge "$NEED_GIB" ]] || die "not enough free disk space in $space_dir: ${free} GiB free, ${NEED_GIB} GiB needed"
+info "disk:  ${free} GiB free in $space_dir (need $NEED_GIB)"
 
 if [[ -n "$MODEL_FILE" ]]; then
   info ""
@@ -179,6 +194,10 @@ fi
 # 3. Sources
 info ""
 info "== Step 3: pinned sources into $WORK"
+if [[ "$MAKE_DEFAULT_PARENT" -eq 1 ]]; then
+  mkdir -- "$parent"
+  info "created $parent (default location, ignored by git)"
+fi
 mkdir -- "$WORK"
 mkdir -- "$WORK/dl"
 git clone --quiet --filter=blob:none --no-checkout -- "$LLAMACPP_URL" "$WORK/src"

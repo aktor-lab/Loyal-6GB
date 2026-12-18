@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts llama-server for Loyal 6GB with the settings we measured with.
+# Starts llama-server for Loyal 6GB with the flags of our equality runs (-c 81920 -ub 1024).
+# Our speed tables used the context window named in each table row, and path A on the RTX 5090 used -ub 2048.
 # For --variant tq1 it sets GGML_TQ1K_RPW1 and GGML_TQ1K_RPWN. Without them the tq1 patch uses
 # RPW1=4 and RPWN=2, which we did not measure and which was slower on an RTX 5090.
 # The server listens on 127.0.0.1 only. Extra llama-server arguments go after "--".
@@ -32,7 +33,7 @@ Usage: ./scripts/start.sh --variant tq1|q2 --model FILE (--work-dir DIR | --serv
   --work-dir DIR     The directory install.sh created (the server is DIR/build/bin/llama-server).
   --server-bin FILE  Use this llama-server binary instead.
   --port N           Port on 127.0.0.1 (default 8080).
-  --ctx N            Context window (default 81920, the value we measured with).
+  --ctx N            Context window (default 81920, the window of our equality runs; the speed tables used the window named in each row).
   --kernel on|off    tq1 only: off sets GGML_TQ1K=0 and uses LoyalAI's kernel (for a comparison). Default on.
   --skip-model-hash  Do not hash the model again. Use only right after a successful check of this very file (verify.sh does).
   --dry-run          Print the command and environment, start nothing.

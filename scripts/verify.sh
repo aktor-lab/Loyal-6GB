@@ -193,7 +193,8 @@ run_one on
 text_on="$RESULT_TEXT"
 info "answer (Aktor Lab build): '$text_on'   (one request, ${RESULT_TPS} tok/s, not a benchmark)"
 [[ -n "$text_on" ]] || die "empty answer"
-if [[ "$text_on" == *144* ]]; then info "OK  answer contains 144"; else warn "expected an answer containing 144. Report this, do not change settings to fix it."; fi
+SMOKE_WARNINGS=0
+if [[ "$text_on" == *144* ]]; then info "OK  answer contains 144"; else SMOKE_WARNINGS=$((SMOKE_WARNINGS + 1)); warn "expected an answer containing 144. Report this, do not change settings to fix it."; fi
 
 if [[ "$VARIANT" == tq1 ]]; then
   run_one off
@@ -203,4 +204,8 @@ if [[ "$VARIANT" == tq1 ]]; then
 fi
 
 info ""
-info "ALL REQUIRED CHECKS PASSED"
+if [[ "$SMOKE_WARNINGS" -eq 0 ]]; then
+  info "ALL REQUIRED CHECKS PASSED"
+else
+  info "REQUIRED CHECKS PASSED, BUT $SMOKE_WARNINGS WARNING(S) WERE PRINTED ABOVE. Not a clean pass: the 144 answer is an expectation, not a required result, and it was not met. Report it."
+fi

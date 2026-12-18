@@ -112,13 +112,17 @@ for v in LLAMACPP_COMMIT LOYAL_MODEL_REV LOYAL_PATCH_SHA256 MODEL_SHA256 Q2_SHA2
   val="${!v}"
   if grep -qF -- "$val" "$ROOT_DIR/AGENTS.md"; then ok "AGENTS.md states $v"; else bad "AGENTS.md does not state $v ($val)"; fi
 done
-for v in LLAMACPP_COMMIT LOYAL_MODEL_REV LOYAL_PATCH_SHA256 MODEL_SHA256 Q2_SHA256; do
+for v in LLAMACPP_COMMIT LOYAL_MODEL_REV LOYAL_PATCH_SHA256 MODEL_SHA256 Q2_SHA256 TQ1_PATCH_SHA256 Q2_PATCH_SHA256 TQ1K_SHA256 Q2CFG_SHA256; do
   val="${!v}"
   if grep -qF -- "$val" "$ROOT_DIR/README.md"; then ok "README.md states $v"; else bad "README.md does not state $v ($val)"; fi
 done
 grep -qF "GGML_TQ1K_RPW1=1" "$ROOT_DIR/README.md" && grep -qF "GGML_TQ1K_RPWN=4" "$ROOT_DIR/README.md" && [[ "$TQ1K_RPW1" == 1 && "$TQ1K_RPWN" == 4 ]] \
   && ok "README.md and pins.sh agree on RPW1=1 RPWN=4" || bad "RPW1/RPWN differ between README.md and pins.sh"
 grep -qF "Install with Your Coding Agent (Copy-Paste Prompt)" "$ROOT_DIR/README.md" && ok "README.md has the copy-paste prompt section" || bad "README.md lacks the copy-paste prompt section"
+# the prompt must run verify.sh --smoke before it starts the server (--smoke starts a second server on the same GPU)
+smoke_line="$(grep -nF "./scripts/verify.sh --smoke" "$ROOT_DIR/README.md" | head -n 1 | cut -d: -f1)"
+start_line="$(grep -nF "start the server with ./scripts/start.sh" "$ROOT_DIR/README.md" | head -n 1 | cut -d: -f1)"
+if [[ -n "$smoke_line" && -n "$start_line" && "$smoke_line" -lt "$start_line" ]]; then ok "README.md prompt runs verify.sh --smoke before start.sh"; else bad "README.md prompt order: verify.sh --smoke must come before start.sh" "smoke line '$smoke_line', start line '$start_line'"; fi
 
 # ---------------------------------------------------------------- 3. hash path and guards (lib.sh)
 echo
@@ -221,6 +225,54 @@ expect_fail "install.sh refuses --create-venv for tq1" "q2" "$SB/scripts/install
 expect_fail "install.sh stops at the machine check (not Linux with a supported GPU) and creates nothing" "" "$SB/scripts/install.sh" --variant tq1 --work-dir "$T/s1/shouldnotexist"
 [[ ! -e "$T/s1/shouldnotexist" ]] && ok "no work directory was created by the stopped run" || bad "a stopped run created a work directory"
 
+# 4a2. default work directory (no --work-dir). Stand-ins for uname, nvcc, nvidia-smi, c++, cmake and curl let install.sh pass
+# its machine checks without a GPU; the clone comes from the local placeholder repository; the stand-in curl records the call
+# and fails, so nothing is downloaded and the run stops right after the step that makes the work directory.
+make_default_sandbox() { # NAME -> SB with local clone URL, no disk requirement, and ST with the stand-ins
+  new_sandbox "$1"
+  python3 -I - "$SB/scripts/pins.sh" "file://$BASE" <<'PYPINS'
+import re, sys
+p, url = sys.argv[1:3]
+s = open(p).read()
+s = re.sub(r'^LLAMACPP_URL=.*$', 'LLAMACPP_URL="%s"' % url, s, flags=re.M)
+s = re.sub(r'^NEED_GIB_TQ1=.*$', 'NEED_GIB_TQ1=0', s, flags=re.M)
+s = re.sub(r'^NEED_GIB_Q2=.*$', 'NEED_GIB_Q2=0', s, flags=re.M)
+open(p, 'w').write(s)
+PYPINS
+  "$SB/scripts/make-sums.sh" > "$SB/../sums.tmp" && mv "$SB/../sums.tmp" "$SB/SHA256SUMS"
+  ST="$T/$1/stubs"; mkdir -p "$ST"
+  printf '#!/bin/sh\nif [ "${1:-}" = "-s" ]; then echo Linux; else exec /usr/bin/uname "$@"; fi\n' > "$ST/uname"
+  printf '#!/bin/sh\necho "Cuda compilation tools, release 13.3 (stand-in)"\n' > "$ST/nvcc"
+  printf '#!/bin/sh\necho "NVIDIA GeForce RTX 5060 Ti, 12.0"\n' > "$ST/nvidia-smi"
+  printf '#!/bin/sh\nexit 0\n' > "$ST/c++"
+  printf '#!/bin/sh\nexit 0\n' > "$ST/cmake"
+  printf '#!/bin/sh\necho "$@" >> "%s/curl-calls.txt"\nexit 22\n' "$ST" > "$ST/curl"
+  chmod +x "$ST"/*
+}
+make_default_sandbox s1b; DS="$SB"; DST="$ST"
+[[ ! -e "$DS/work" ]] && ok "default path: the repository has no work/ before the run" || bad "default path: work/ exists before the run"
+out="$(env PATH="$DST:$PATH" "$DS/scripts/install.sh" --variant tq1 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"Step 3"* && "$out" == *"created $DS/work"* && "$out" != *"parent directory"* && "$out" == *"download failed"* ]]; then
+  ok "install.sh without --work-dir makes ./work and gets as far as the first download (stopped there by the stand-in curl)"
+else bad "install.sh default work directory" "exit $rc"$'\n'"$out"; fi
+nwd="$(find "$DS/work" -mindepth 1 -maxdepth 1 -type d -name 'tq1-*' | wc -l | tr -d ' ')"
+[[ "$nwd" == 1 && -d "$(find "$DS/work" -mindepth 2 -maxdepth 2 -type d -name src | head -n 1)/.git" ]] && ok "default path: one new work directory in ./work with the pinned checkout" || bad "default path: expected one tq1-* directory with src/.git" "found $nwd"
+[[ "$(wc -l < "$DST/curl-calls.txt" | tr -d ' ')" == 1 && "$(cat "$DST/curl-calls.txt")" == *"https://"* ]] && ok "default path: the only network call was the one the stand-in curl caught" || bad "default path: unexpected curl calls" "$(cat "$DST/curl-calls.txt" 2>&1)"
+first_wd="$(find "$DS/work" -mindepth 1 -maxdepth 1 -type d -name 'tq1-*' | head -n 1)"
+sleep 1
+out="$(env PATH="$DST:$PATH" "$DS/scripts/install.sh" --variant tq1 2>&1)"; rc=$?
+nwd="$(find "$DS/work" -mindepth 1 -maxdepth 1 -type d -name 'tq1-*' | wc -l | tr -d ' ')"
+if [[ $rc -ne 0 && "$nwd" == 2 && -d "$first_wd/src" && "$out" != *"created $DS/work"* ]]; then ok "default path: a second run reuses ./work, makes a new directory and leaves the first one alone"; else bad "default path: second run" "exit $rc, directories $nwd"$'\n'"$out"; fi
+git -C "$DS" init -q . 2>/dev/null
+[[ -z "$(git -C "$DS" status --porcelain --untracked-files=all -- work 2>/dev/null)" ]] && ok "default path: ./work is ignored by git (.gitignore)" || bad "default path: ./work is not ignored by git"
+# an explicit --work-dir keeps the strict rule: the parent must exist, and nothing is made
+out="$(env PATH="$DST:$PATH" "$DS/scripts/install.sh" --variant tq1 --work-dir "$T/s1b/missing/parent/w" 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"parent directory"* && ! -e "$T/s1b/missing" ]]; then ok "explicit --work-dir with a missing parent still stops and creates nothing"; else bad "explicit --work-dir with a missing parent" "exit $rc"$'\n'"$out"; fi
+# a path named work that is not a directory is never replaced
+make_default_sandbox s1c; : > "$SB/work"
+out="$(env PATH="$ST:$PATH" "$SB/scripts/install.sh" --variant tq1 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"not a directory"* && -f "$SB/work" && ! -s "$SB/work" ]]; then ok "default path: an existing file named work is not touched"; else bad "default path with a file named work" "exit $rc"$'\n'"$out"; fi
+
 new_sandbox s2
 printf '\n# tampered\n' >> "$SB/patches/tq1.patch"
 expect_fail "install.sh stops when a patch was changed (SHA256SUMS)" "mismatch" "$SB/scripts/install.sh" --dry-run --variant tq1 --work-dir "$T/s2/w"
@@ -261,7 +313,9 @@ if [[ $rc -eq 0 && "$out" == *"same text with the kernel on and off"* ]]; then o
 out="$(STUB_DIFF=1 "$SB/scripts/verify.sh" --variant tq1 --work-dir "$TWD" --model "$T/fake-model.gguf" --smoke --port "$PORT" --wait 30 2>&1)"; rc=$?
 if [[ $rc -ne 0 && "$out" == *"differs between our kernel"* ]]; then ok "verify.sh --smoke stops when the text differs with the kernel off"; else bad "verify.sh --smoke difference case" "$out"; fi
 out="$("$SB/scripts/verify.sh" --variant q2 --work-dir "$QWD" --model "$T/fake-q2.gguf" --smoke --port "$PORT" --wait 30 2>&1)"; rc=$?
-if [[ $rc -eq 0 && "$out" != *"GGML_TQ1K=0"* ]]; then ok "verify.sh --smoke (q2) passes with the stand-in server"; else bad "verify.sh --smoke q2" "$out"; fi
+if [[ $rc -eq 0 && "$out" != *"GGML_TQ1K=0"* && "$out" == *"ALL REQUIRED CHECKS PASSED"* ]]; then ok "verify.sh --smoke (q2) passes with the stand-in server and prints a clean pass"; else bad "verify.sh --smoke q2" "$out"; fi
+out="$(STUB_ANSWER=142 "$SB/scripts/verify.sh" --variant q2 --work-dir "$QWD" --model "$T/fake-q2.gguf" --smoke --port "$PORT" --wait 30 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"expected an answer containing 144"* && "$out" == *"1 WARNING(S) WERE PRINTED"* && "$out" == *"Not a clean pass"* && "$out" != *"ALL REQUIRED CHECKS PASSED"* ]]; then ok "verify.sh --smoke keeps a missing 144 a warning, and the last line is not a clean pass"; else bad "verify.sh --smoke warning case" "exit $rc"$'\n'"$out"; fi
 if python3 -I -c 'import socket,sys; s=socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(("127.0.0.1",'"$PORT"'))==0 else 1)'; then bad "a stand-in server is still running after verify.sh"; else ok "verify.sh stopped its own server"; fi
 # a port that is in use must stop the smoke test before anything starts
 python3 -I -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",'"$PORT"')); s.listen(1); time.sleep(8)' &
