@@ -27,7 +27,7 @@ This is not an official LoyalAI or llama.cpp release. It contains patches, a con
 
 ```bash
 git clone https://github.com/aktor-lab/Loyal-6GB.git && cd Loyal-6GB
-./scripts/install.sh --variant tq1 --download-model   # checks hashes, builds the pinned engine with both patches, downloads and verifies the model
+./scripts/install.sh --variant tq1 --download-model   # checks hashes, builds the pinned engine with LoyalAI's runtime patch plus the tq1 patch, downloads and verifies the model
 ./scripts/start.sh --variant tq1 --work-dir <work dir printed above> --model <model path printed above>
 ```
 
