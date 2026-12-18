@@ -1,0 +1,19 @@
+# Model weights and binaries
+*.gguf
+*.safetensors
+*.bin
+*.so
+*.a
+
+# Work directories made by scripts/install.sh, logs and scratch
+/work/
+/loyal-build.*/
+*.log
+*.part
+SHA256SUMS.new
+
+# Python / system artifacts
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

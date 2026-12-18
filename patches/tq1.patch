@@ -1,0 +1,171 @@
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -408,6 +408,24 @@
+     }
+ }
+ 
++#include "tq1k.cuh"
++#include <cstdlib>
++// Modified by Aktor Lab: environment switches for A/B in one binary. GGML_TQ1K=0 -> LoyalAI stock kernel; default 1 -> tq1k kernel.
++// GGML_TQ1K_RPW1 = rows per warp for ncols 1 (1/2/4/8, default 4); GGML_TQ1K_RPWN = rows per warp for ncols 2..8 (1/2/4, default 2).
++static int tq1k_env(const char * n, int def) { const char * v = getenv(n); return v ? atoi(v) : def; }
++template<int N, int R>
++static void tq1k_launch(const char * x, const float * y, float * d, int nblocks, int64_t nrows, int64_t nb1, int64_t ys, int64_t ds, cudaStream_t st) {
++    const dim3 block(WARP_SIZE, TQ1K_WARPS, 1);
++    const dim3 grid((nrows + TQ1K_WARPS*R - 1) / (TQ1K_WARPS*R), 1, 1);
++    tq1k_mmv<N, R><<<grid, block, 0, st>>>(x, y, d, nblocks, nrows, nb1, ys, ds);
++}
++template<int N>
++static void tq1k_launch_r(int r, const char * x, const float * y, float * d, int nblocks, int64_t nrows, int64_t nb1, int64_t ys, int64_t ds, cudaStream_t st) {
++    if (r == 1)               { tq1k_launch<N, 1>(x, y, d, nblocks, nrows, nb1, ys, ds, st); return; }
++    if (r == 2)               { tq1k_launch<N, 2>(x, y, d, nblocks, nrows, nb1, ys, ds, st); return; }
++    if (r == 8 && N == 1)     { tq1k_launch<1, 8>(x, y, d, nblocks, nrows, nb1, ys, ds, st); return; }
++    tq1k_launch<N, 4>(x, y, d, nblocks, nrows, nb1, ys, ds, st);
++}
+ void ggml_cuda_mul_mat_vec_tq1_0(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     GGML_ASSERT(src0->type == GGML_TYPE_TQ1_0 && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
+     GGML_ASSERT(src0->ne[0] % QK_K == 0);
+@@ -423,6 +441,25 @@
+     const char * x = (const char *) src0->data;
+     const float * y = (const float *) src1->data;
+     float * d = (float *) dst->data;
++    static const int tq1k_on   = tq1k_env("GGML_TQ1K", 1);
++    static const int tq1k_rpw1 = tq1k_env("GGML_TQ1K_RPW1", 4);
++    static const int tq1k_rpwn = tq1k_env("GGML_TQ1K_RPWN", 2);
++    if (tq1k_on) {
++        const int r = ncols_y == 1 ? tq1k_rpw1 : tq1k_rpwn;
++        switch (ncols_y) {
++            case 1: tq1k_launch_r<1>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 2: tq1k_launch_r<2>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 3: tq1k_launch_r<3>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 4: tq1k_launch_r<4>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 5: tq1k_launch_r<5>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 6: tq1k_launch_r<6>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 7: tq1k_launch_r<7>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            case 8: tq1k_launch_r<8>(r, x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride, stream); break;
++            default: GGML_ABORT("tq1k: at most 8 columns");
++        }
++        CUDA_CHECK(cudaGetLastError());
++        return;
++    }
+     switch (ncols_y) {
+ #define TQ1_0_CASE(N) case N: if (N <= 4) { mul_mat_vec_tq1_0<N, 1><<<grid, block, 0, stream>>>(x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride); } \
+                               else        { mul_mat_vec_tq1_0<N, 2><<<grid, block, 0, stream>>>(x, y, d, nblocks, nrows, src0->nb[1], y_stride, dst_stride); } break;
+diff --git a/ggml/src/ggml-cuda/tq1k.cuh b/ggml/src/ggml-cuda/tq1k.cuh
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-cuda/tq1k.cuh
+@@ -0,0 +1,112 @@
++// Aktor Lab: TQ1_0 matrix-vector kernel for Loyal 6GB decode.
++// Same lane mapping and the same per-lane arithmetic order as LoyalAI's mul_mat_vec_tq1_0 (llama-cpp-explicit-post.patch),
++// so every row result is bit-identical. Two changes only:
++//  1. trit -> float without I2F (quarter rate on sm_120): u in {0,1,2} is or-ed into the mantissa of 2^23 and
++//     t = (2^23 + u) - (2^23 + 1) is exact; both are full-rate ops.
++//  2. RPW rows per warp share one load of the activations (the stock kernel reloads all activations for every row at ncols <= 4).
++#pragma once
++#include <cstdint>
++#include <cuda_fp16.h>
++
++#ifndef TQ1K_QK
++#define TQ1K_QK 256
++#endif
++struct tq1k_block { uint8_t qs[48]; uint8_t qh[4]; __half d; };
++static_assert(sizeof(tq1k_block) == 54, "tq1_0 block");
++
++static __device__ __forceinline__ float tq1k_trit_f(const uint32_t b, const uint32_t mul) {
++    const uint32_t q = (b * mul) & 0xFFu;          // (uint8_t)(b * 3^n)
++    const uint32_t u = (q * 3u) >> 8;               // 0, 1, 2
++    return __int_as_float(0x4B000000u | u) - 8388609.0f;   // exact u - 1
++}
++
++#define TQ1K_WARPS 4
++template<int ncols_y, int rpw>
++static __global__ void __launch_bounds__(32*TQ1K_WARPS) tq1k_mmv(const char * __restrict__ vx, const float * __restrict__ y, float * __restrict__ dst,
++        const int nblocks, const int nrows, const int64_t row_bytes, const int64_t y_stride, const int64_t dst_stride) {
++    const int lane = threadIdx.x;
++    const int row0 = (blockIdx.x*TQ1K_WARPS + threadIdx.y)*rpw;
++    if (row0 >= nrows) {
++        return;
++    }
++    const int  b1 = 32 + (lane & 15);
++    const int  n1 = lane >> 4;
++    const int  n2 = 2 + (lane >> 4);
++    const bool hi = lane >= 16;
++    const int  b3 = hi ? 48 + ((lane - 16) & 3) : 32 + lane;
++    const int  n3 = hi ? (lane - 16) >> 2 : 4;
++    const uint32_t m1 = n1 ? 3 : 1;
++    const uint32_t m2 = n2 == 2 ? 9 : 27;
++    const uint32_t m3 = n3 == 0 ? 1 : n3 == 1 ? 3 : n3 == 2 ? 9 : n3 == 3 ? 27 : 81;
++
++    float acc[rpw][ncols_y];
++#pragma unroll
++    for (int r = 0; r < rpw; ++r) {
++#pragma unroll
++        for (int j = 0; j < ncols_y; ++j) {
++            acc[r][j] = 0.0f;
++        }
++    }
++    const char * __restrict__ rbase[rpw];
++#pragma unroll
++    for (int r = 0; r < rpw; ++r) {
++        const int row = min(row0 + r, nrows - 1);   // clamp: tail rows read a valid row, result not stored
++        rbase[r] = vx + (int64_t) row*row_bytes;
++    }
++#pragma unroll 2
++    for (int ib = 0; ib < nblocks; ++ib) {
++        const float * yb = y + (int64_t) ib*TQ1K_QK;
++        float yv[ncols_y][8];
++#pragma unroll
++        for (int j = 0; j < ncols_y; ++j) {
++#pragma unroll
++            for (int n = 0; n < 5; ++n) {
++                yv[j][n] = yb[j*y_stride + n*32 + lane];
++            }
++            yv[j][5] = yb[j*y_stride + 160 + lane];
++            yv[j][6] = yb[j*y_stride + 192 + lane];
++            yv[j][7] = yb[j*y_stride + 224 + lane];
++        }
++#pragma unroll
++        for (int r = 0; r < rpw; ++r) {
++            const tq1k_block * xb = (const tq1k_block *) rbase[r] + ib;
++            const uint8_t * bytes = (const uint8_t *) xb;
++            const uint32_t q0 = __ldg(bytes + lane);
++            const uint32_t q1 = __ldg(bytes + b1);
++            const uint32_t q3 = __ldg(bytes + b3);
++            float t[8];
++            t[0] = tq1k_trit_f(q0, 1);
++            t[1] = tq1k_trit_f(q0, 3);
++            t[2] = tq1k_trit_f(q0, 9);
++            t[3] = tq1k_trit_f(q0, 27);
++            t[4] = tq1k_trit_f(q0, 81);
++            t[5] = tq1k_trit_f(q1, m1);
++            t[6] = tq1k_trit_f(q1, m2);
++            t[7] = tq1k_trit_f(q3, m3);
++            const float d = __half2float(__ldg((const __half *) &xb->d));
++#pragma unroll
++            for (int j = 0; j < ncols_y; ++j) {
++                float s = 0.0f;
++#pragma unroll
++                for (int e = 0; e < 8; ++e) {
++                    s += t[e] * yv[j][e];
++                }
++                acc[r][j] += d * s;
++            }
++        }
++    }
++#pragma unroll
++    for (int r = 0; r < rpw; ++r) {
++#pragma unroll
++        for (int j = 0; j < ncols_y; ++j) {
++            float v = acc[r][j];
++#pragma unroll
++            for (int off = 16; off > 0; off >>= 1) {
++                v += __shfl_xor_sync(0xffffffff, v, off, 32);
++            }
++            if (lane == 0 && row0 + r < nrows) {
++                dst[j*dst_stride + row0 + r] = v;
++            }
++        }
++    }
++}

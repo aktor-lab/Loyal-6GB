@@ -1,0 +1,64 @@
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1,3 +1,4 @@
++#include "q2cfg.h" // Modified by Aktor Lab for Q2_0 matrix-vector operations.
+ #include "mmvq.cuh"
+ #include "quantize.cuh"
+ #include "unary.cuh"
+@@ -9,9 +10,12 @@
+ // only enabled on DGX Spark, where it is a gain on every type below. On the higher-bandwidth parts the kernel
+ // has little exposed latency left to hide and the extra requests cost more than they save.
+ // For perf data, see https://github.com/ggml-org/llama.cpp/pull/26705#issuecomment-5569335031
+-#if __CUDA_ARCH__ == GGML_CUDA_CC_GB10
++#if __CUDA_ARCH__ == GGML_CUDA_CC_GB10 || defined(GGML_Q2_0_PF)
+ // returns true only for those quants that benefit from prefetch and false otherwise
+ static constexpr __host__ __device__ bool mmvq_should_prefetch(ggml_type type) {
++#if defined(GGML_Q2_0_PF) && __CUDA_ARCH__ != GGML_CUDA_CC_GB10
++    return type == GGML_TYPE_Q2_0;
++#endif
+     switch (type) {
+         case GGML_TYPE_Q4_0:
+         case GGML_TYPE_Q5_0:
+@@ -641,6 +645,16 @@
+ }
+ 
+ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
++#ifdef GGML_Q2_0_ROWSN
++    if (table_id == MMVQ_PARAMETERS_GENERIC && type == GGML_TYPE_Q2_0 && ncols_dst >= 2 && ncols_dst <= 8) {
++        return GGML_Q2_0_ROWSN;
++    }
++#endif
++#ifdef GGML_Q2_0_ROWS1
++    if (table_id == MMVQ_PARAMETERS_GENERIC && type == GGML_TYPE_Q2_0 && ncols_dst == 1 && !small_k) {
++        return GGML_Q2_0_ROWS1;
++    }
++#endif
+     if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10 || table_id == MMVQ_PARAMETERS_RDNA1) {
+         switch (ncols_dst) {
+             case 1:
+@@ -829,11 +843,15 @@
+         // x block quant index when casting the quants to int
+         const int kqs = vdr * (tid % (qi/vdr));
+ 
+-#if __CUDA_ARCH__ == GGML_CUDA_CC_GB10
++#if __CUDA_ARCH__ == GGML_CUDA_CC_GB10 || defined(GGML_Q2_0_PF)
+         // start the next iterations' weight loads early
+         if constexpr (mmvq_should_prefetch(type)) {
+             // loop iterations, not blocks; q3_K and q6_K keep the distance in blocks they had with vdr 1
++#if defined(GGML_Q2_0_PF) && __CUDA_ARCH__ != GGML_CUDA_CC_GB10
++            constexpr int pf_dist = GGML_Q2_0_PF;
++#else
+             constexpr int pf_dist = type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q6_K ? 1 : 2;
++#endif
+             const int kbx_pf = kbx + pf_dist*blocks_per_iter;
+             if (kbx_pf < blocks_per_row_x) {
+ #pragma unroll
+diff --git a/ggml/src/ggml-cuda/q2cfg.h b/ggml/src/ggml-cuda/q2cfg.h
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-cuda/q2cfg.h
+@@ -0,0 +1,3 @@
++#define GGML_Q2_0_ROWSN 4
++#define GGML_Q2_0_PF 1
++// Aktor Lab: Q2_0 configuration rn4pf1
