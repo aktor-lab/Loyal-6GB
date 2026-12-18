@@ -91,7 +91,7 @@ Required: the server loads the model, answers the question "What is 12 times 12?
 
 - For `tq1` it sets `GGML_TQ1K=1 GGML_TQ1K_RPW1=1 GGML_TQ1K_RPWN=4`. **Do not start the tq1 server without them.** Without them the patch uses `RPW1=4`, `RPWN=2`, which we did not measure. `GGML_TQ1K=0` switches the patch's kernel off.
 - For `q2` nothing is set; the patch has no runtime switch.
-- Fixed flags: `-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8 --jinja --reasoning-format deepseek --no-webui --cache-ram 0 -fit off`, host `127.0.0.1`. These are the flags of our 32-prompt equality runs and of the path B speed runs on the RTX 5060 Ti; the other speed runs used the context window named in each README table row, and path A on the RTX 5090 used `-ub 2048` (see `README.md`, "Settings that matter").
+- Fixed flags: `-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8 --jinja --reasoning-format deepseek --no-webui --cache-ram 0 -fit off`, host `127.0.0.1`. These are the flags of our 32-prompt equality runs (except the `q2.patch` equality run on the RTX 5090, which used `-c 132096`) and of the path B speed runs on the RTX 5060 Ti; the other speed runs used the context window named in each README table row, and path A on the RTX 5090 used `-ub 2048` (see `README.md`, "Settings that matter").
 - Smoke test of a running server: `curl -s http://127.0.0.1:8080/v1/models`, then one short `/v1/chat/completions` request.
 - The DFlash2 drafter is optional, not included and a separate download; see `README.md` for the flags and for which file we tested.
 

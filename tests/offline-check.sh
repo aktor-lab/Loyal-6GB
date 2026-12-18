@@ -285,7 +285,7 @@ expect_fail "install.sh stops when a patch differs from the pinned hash even if 
 # 4b. start.sh
 new_sandbox s4; make_work s4 tq1; TWD="$WD"; make_work s4 q2; QWD="$WD"
 out="$("$SB/scripts/start.sh" --variant tq1 --work-dir "$TWD" --model "$T/fake-model.gguf" --dry-run 2>&1)"; rc=$?
-if [[ $rc -eq 0 && "$out" == *"GGML_TQ1K=1 GGML_TQ1K_RPW1=1 GGML_TQ1K_RPWN=4"* && "$out" == *"-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8"* && "$out" == *"--host 127.0.0.1"* ]]; then ok "start.sh tq1 sets RPW1=1 RPWN=4, the measured flags and binds 127.0.0.1"; else bad "start.sh tq1 dry run" "$out"; fi
+if [[ $rc -eq 0 && "$out" == *"GGML_TQ1K=1 GGML_TQ1K_RPW1=1 GGML_TQ1K_RPWN=4"* && "$out" == *"-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8"* && "$out" == *"--host 127.0.0.1"* ]]; then ok "start.sh tq1 sets RPW1=1 RPWN=4, the default flags (-c 81920, -ub 1024) and binds 127.0.0.1"; else bad "start.sh tq1 dry run" "$out"; fi
 out="$("$SB/scripts/start.sh" --variant tq1 --work-dir "$TWD" --model "$T/fake-model.gguf" --kernel off --dry-run 2>&1)"
 [[ "$out" == *"GGML_TQ1K=0 GGML_TQ1K_RPW1=1"* ]] && ok "start.sh --kernel off sets GGML_TQ1K=0" || bad "start.sh --kernel off" "$out"
 out="$("$SB/scripts/start.sh" --variant q2 --work-dir "$QWD" --model "$T/fake-q2.gguf" --dry-run 2>&1)"; rc=$?

@@ -1,6 +1,7 @@
 # Pinned sources and expected checksums for Loyal 6GB on CUDA.
 # Sourced by the other scripts. This file only sets variables and runs nothing.
-# Every value here is also stated in README.md and AGENTS.md; tests/offline-check.sh compares them.
+# The commit, the revision and the hashes here are also stated in AGENTS.md and, except the converter hash (REPACK_SHA256),
+# in README.md; tests/offline-check.sh compares them.
 
 # --- Base engine: llama.cpp at one exact commit ---
 LLAMACPP_URL="https://github.com/ggml-org/llama.cpp.git"

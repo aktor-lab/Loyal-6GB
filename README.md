@@ -67,7 +67,7 @@ Report the GPU, the llama.cpp commit, the model file's SHA-256 and the verificat
 
 The rest of the command line is what `scripts/start.sh` runs: `-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8 --jinja --reasoning-format deepseek --no-webui --cache-ram 0 -fit off`. The server listens on `127.0.0.1` only.
 
-These exact flags were used in our 32-prompt equality runs (with `-c 81920`, except the `q2.patch` run on the RTX 5090, which used `-c 132096`) and in the path B speed runs on the RTX 5060 Ti. The other speed runs used the context window named in each row of the speed tables, and the path A runs on the RTX 5090 used `-ub 2048` instead of `-ub 1024`; the other listed flags were the same. The measurement servers also passed `--metrics` and, in the speed runs, the sampling options of LoyalAI's model card (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.5`); `start.sh` passes neither.
+These exact flags were used in our 32-prompt equality runs (with `-c 81920`, except the `q2.patch` run on the RTX 5090, which used `-c 132096`) and in the path B speed runs on the RTX 5060 Ti. The other speed runs used the context window named in each row of the speed tables, and the path A runs on the RTX 5090 used `-ub 2048` instead of `-ub 1024`; the other listed flags were the same. The speed-run servers also passed `--metrics` and the sampling options of LoyalAI's model card (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.5`); the equality-run servers passed neither, and `start.sh` passes neither.
 
 ---
 
@@ -178,7 +178,7 @@ The patch was rebuilt from clean sources after these measurements and matched th
 | RTX 5090 (132,096) | no drafter, two passes in A-B-B-A order | 120.25 | 123.65 (+2.8%) |
 | RTX 5090 (132,096) | drafter, two passes in A-B-B-A order | 163.84 | 168.96 (+3.1%, **not a proven gain**) |
 
-On the RTX 5060 Ti the unpatched baseline figures (43.00 and 61.24) come from a build of the same llama.cpp commit that also carried our TQ1_0 addition (unused for a Q2_0 file), and both sides are single runs, not interleaved. The two drafter figures are single runs; repeat runs of the unpatched side with the drafter gave 61.19 and 63.38, so read the gain as roughly 10 to 14%. On the RTX 5090 the runs with a drafter vary by up to 7% within one side, and the 95% interval of the difference includes zero. The RTX 5090 in this series ran at its 450 W power limit; we changed no clock or power setting for any of these runs. Prefill speed did not change measurably in the 5090 q2 series (+0.04% at a 32K prompt, no drafter).
+On both cards the unpatched baseline figures (43.00 and 61.24 on the RTX 5060 Ti, 120.25 and 163.84 on the RTX 5090) come from a build of the same llama.cpp commit that also carried our TQ1_0 addition (unused for a Q2_0 file). On the RTX 5060 Ti both sides are single runs, not interleaved. The two drafter figures are single runs; repeat runs of the unpatched side with the drafter gave 61.19 and 63.38, so read the gain as roughly 10 to 14%. On the RTX 5090 the runs with a drafter vary by up to 7% within one side, and the 95% interval of the difference includes zero. The RTX 5090 in this series ran at its 450 W power limit; we changed no clock or power setting for any of these runs. Prefill speed did not change measurably in the 5090 q2 series (+0.04% at a 32K prompt, no drafter).
 
 Numbers are decode speed only. We make no claim about quality beyond the equality checks above.
 
