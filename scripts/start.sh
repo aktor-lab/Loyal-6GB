@@ -3,6 +3,8 @@
 # Our speed tables used the context window named in each table row, and path A on the RTX 5090 used -ub 2048.
 # For --variant tq1 it sets GGML_TQ1K_RPW1 and GGML_TQ1K_RPWN. Without them the tq1 patch uses
 # RPW1=4 and RPWN=2, which we did not measure and which was slower on an RTX 5090.
+# If install.sh recorded a CUDA folder outside PATH (cuda_home= in BUILD-INFO.txt), the server gets that folder's library
+# directory in LD_LIBRARY_PATH (this process only).
 # The server listens on 127.0.0.1 only. Extra llama-server arguments go after "--".
 set -euo pipefail
 set -o noclobber
@@ -68,6 +70,20 @@ if [[ -z "$SERVER_BIN" ]]; then
 fi
 [[ -x "$SERVER_BIN" ]] || die "llama-server not found or not executable: $SERVER_BIN"
 
+# CUDA libraries. If install.sh took CUDA from a folder that is not on PATH, it recorded that folder as cuda_home= in
+# BUILD-INFO.txt, and the server then needs the toolkit's library folder on the loader path (otherwise: libcudart.so.13
+# not found). We put it in front of LD_LIBRARY_PATH for the server process only; nothing outside this process changes.
+# Without --work-dir there is no BUILD-INFO.txt to read: set LD_LIBRARY_PATH yourself in that case.
+CUDA_LIBDIR=""
+if [[ -n "$WORK" && -f "$WORK/BUILD-INFO.txt" ]]; then
+  cuda_home_rec="$(sed -n 's/^cuda_home=//p' "$WORK/BUILD-INFO.txt")"
+  if [[ -n "$cuda_home_rec" ]]; then
+    for d in "$cuda_home_rec/lib64" "$cuda_home_rec/targets/x86_64-linux/lib"; do
+      if [[ -d "$d" ]]; then CUDA_LIBDIR="$d"; break; fi
+    done
+  fi
+fi
+
 if [[ "$VARIANT" == tq1 ]]; then
   want="$MODEL_SHA256"; label="$MODEL_NAME"
 else
@@ -86,6 +102,13 @@ if [[ "$VARIANT" == tq1 ]]; then
   info "env: GGML_TQ1K=$K GGML_TQ1K_RPW1=$TQ1K_RPW1 GGML_TQ1K_RPWN=$TQ1K_RPWN  (GGML_TQ1K=0 switches the Aktor Lab kernel off)"
 else
   info "env: none needed (the q2 patch has no runtime switch)"
+fi
+if [[ -n "$CUDA_LIBDIR" ]]; then
+  case ":${LD_LIBRARY_PATH:-}:" in
+    *":$CUDA_LIBDIR:"*) ;;
+    *) export LD_LIBRARY_PATH="$CUDA_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+  esac
+  info "env: LD_LIBRARY_PATH includes $CUDA_LIBDIR (CUDA was taken from outside PATH at install time; this process only)"
 fi
 info "cmd: ${CMD[*]}"
 

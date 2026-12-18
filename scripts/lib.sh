@@ -95,5 +95,21 @@ fetch_verified() {
   [[ -f "$dest" && ! -e "$part" ]] || die "could not move $part into place (target appeared meanwhile?)"
 }
 
+# find_nvcc_dir -> prints the CUDA toolkit directory (the one that holds bin/nvcc) from the usual places, or fails.
+# Order: $CUDA_HOME, $CUDA_PATH, /usr/local/cuda, /opt/cuda, then /usr/local/cuda-<version> (highest version first).
+# It only looks; it changes nothing. LOYAL_CUDA_SEARCH_PREFIX (default empty) is put in front of the fixed
+# paths /usr/local and /opt so that tests/offline-check.sh can run without a real CUDA installation.
+find_nvcc_dir() {
+  local pre="${LOYAL_CUDA_SEARCH_PREFIX:-}" d
+  for d in "${CUDA_HOME:-}" "${CUDA_PATH:-}" "$pre/usr/local/cuda" "$pre/opt/cuda"; do
+    # always an absolute path (a relative $CUDA_HOME would be wrong as soon as the current directory changes)
+    if [[ -n "$d" && -x "$d/bin/nvcc" ]]; then (cd "$d" && pwd); return 0; fi
+  done
+  while IFS= read -r d; do
+    if [[ -x "$d/bin/nvcc" ]]; then (cd "$d" && pwd); return 0; fi
+  done < <(printf '%s\n' "$pre"/usr/local/cuda-[0-9]* | LC_ALL=C sort -Vr)
+  return 1
+}
+
 # need_cmd TOOL -> dies if the tool is not on PATH
 need_cmd() { command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"; }

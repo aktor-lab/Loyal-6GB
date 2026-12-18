@@ -2,14 +2,16 @@
 
 These steps are for an agent (or a person) who wants to build, run and check Loyal 6GB with the Aktor Lab CUDA patches
 from this repository on their own NVIDIA GPU. `README.md` has the background and the measured numbers; this file is the
-checklist. Patches and converter by **Niklas Lenz (`Nipale-ai`)** of Aktor Lab. Loyal 6GB is
+checklist. The Aktor Lab contributors to this project are **Niklas Lenz (`Nipale-ai`)** and **Lasse (`Maxrio9`)**. Loyal 6GB is
 LoyalAI's model and llama.cpp is the base; this is not an official release of either.
 
 > **Status.**
 > - The two patches are checked: a build from `tq1.patch` (RTX 5090) and a build from `q2.patch` (RTX 5060 Ti 16 GB) gave the same output on 32 of 32 prompts as the builds we had measured. On the RTX 5090 the `q2.patch` check compared the measured build itself, not a rebuild from `q2.patch`.
-> - The complete installation path (`install.sh`, `verify.sh`, `start.sh` on a real GPU) has **not** been run end to end yet.
-> - `repack_q2.py` in this form has not been run. The repacked file we tested was made with an earlier version that differs only by a comment line, the position of `import os` and the two-line overwrite guard.
-> - The drafter file offered today under the same name is **not** the file we tested (see `README.md`, "Optional drafter").
+> - The installation path has been run twice on 18 December 2026, each time on one RTX 5060 Ti 16 GB (Linux, CUDA 13.3): path A (`tq1`) and path B (`q2`), with `install.sh`, `verify.sh`, `verify.sh --smoke` and `start.sh` as printed. Both runs reused the original model with `--model-file` and cloned from a local bundle. **Not run:** `--download-model`, a clone from GitHub, any other GPU.
+> - In those runs `nvcc` was not on `PATH` and the installer as it stood then stopped; the tests set `PATH` and `LD_LIBRARY_PATH` for the run. This version finds `nvcc` itself or takes `--cuda-home DIR`, and `start.sh` (also used by `verify.sh --smoke`) sets `LD_LIBRARY_PATH` for the server process. Checked offline with stand-ins only, **not yet on a GPU**: the way with `LD_LIBRARY_PATH` set by the scripts has not run on hardware, so if the server does not start, set `LD_LIBRARY_PATH` yourself.
+> - `repack_q2.py` in this form ran in the path B test and produced the pinned file (7,874,329,120 bytes, SHA-256 `5d0d3033...`).
+> - Equal output is claimed per setting (no drafter against a build without a drafter, a named drafter against a build with that drafter). A drafter on or off changes the output: with `q2` the text matched on 25 of 32 prompts and the log probabilities on 0 of 32.
+> - The drafter file offered today under the same name is a **different file** from the one we measured with (see `README.md`, "Optional drafter"). All drafter speed figures come from the earlier file; make no speed claim for the current one.
 
 ## Rules that always apply
 
@@ -22,7 +24,8 @@ LoyalAI's model and llama.cpp is the base; this is not an official release of ei
 ## 1. Check the machine first
 
 - GPU: `nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv`. This release is tested **only on compute capability `12.0`** (RTX 5060 Ti 16 GB, RTX 5090). **Stop and report if there is no such GPU.** Do not pass `--allow-untested-gpu` unless the user explicitly asks for an untested build.
-- OS and tools: Linux, `git`, `curl`, `cmake`, a C++ compiler, `nvcc` (tested: CUDA 13.3, GCC 14.2).
+- OS and tools: Linux, `git`, `curl`, `cmake`, a C++ compiler, `nvcc` (tested: CUDA 13.3, GCC 14.2). If `nvcc` is not on `PATH`, `install.sh` looks in the usual CUDA folders (`$CUDA_HOME`, `$CUDA_PATH`, `/usr/local/cuda`, `/opt/cuda`, `/usr/local/cuda-<version>`) or takes `--cuda-home DIR` (the folder that contains `bin/nvcc`); if it finds none it stops and names the fix. Do not change the system `PATH` or any system setting for this.
+- Network: `install.sh` needs internet. It clones llama.cpp from GitHub (checked against the pinned commit) and downloads LoyalAI's runtime patch from Hugging Face (checked against its SHA-256); `--download-model` also downloads the 6.16 GB model; `--create-venv` runs `pip install` from PyPI without pins.
 - Disk: 20 GiB free for path A, 30 GiB for path B. Stop and ask the user if there is less.
 - Path B also needs Python 3.10+ with `numpy`, `tqdm`, `pyyaml` and `requests`, and enough host RAM for the converted tensors.
 - Pick the path: **A** = LoyalAI's original `loyal-6gb.gguf` with `--variant tq1` (default). **B** = repack to Q2_0 yourself with `--variant q2`. Use A unless the user asks for B.
@@ -45,7 +48,7 @@ LoyalAI's model and llama.cpp is the base; this is not an official release of ei
 ## 3. Install
 
 Order is fixed: LoyalAI's patch is applied first, then exactly one patch from this repository. Build flags:
-`-DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_USE_PREBUILT_UI=OFF`, target `llama-server`.
+`-DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_USE_PREBUILT_UI=OFF`, target `llama-server`. Keep `120`: for this llama.cpp commit CMake turns it into `120a` itself (log line `Replacing 120 in CMAKE_CUDA_ARCHITECTURES with 120a`), so the build is for `120a`.
 
 ```sh
 ./scripts/install.sh --dry-run --variant tq1                       # checks this repository's files, prints the plan, changes nothing
@@ -92,8 +95,9 @@ Required: the server loads the model, answers the question "What is 12 times 12?
 - For `tq1` it sets `GGML_TQ1K=1 GGML_TQ1K_RPW1=1 GGML_TQ1K_RPWN=4`. **Do not start the tq1 server without them.** Without them the patch uses `RPW1=4`, `RPWN=2`, which we did not measure. `GGML_TQ1K=0` switches the patch's kernel off.
 - For `q2` nothing is set; the patch has no runtime switch.
 - Fixed flags: `-ngl 99 -fa on -ctk f16 -ctv f16 -c 81920 -np 1 -b 2048 -ub 1024 -t 8 --jinja --reasoning-format deepseek --no-webui --cache-ram 0 -fit off`, host `127.0.0.1`. These are the flags of our 32-prompt equality runs (except the `q2.patch` equality run on the RTX 5090, which used `-c 132096`) and of the path B speed runs on the RTX 5060 Ti; the other speed runs used the context window named in each README table row, and path A on the RTX 5090 used `-ub 2048` (see `README.md`, "Settings that matter").
+- If `install.sh` took CUDA from outside `PATH`, it recorded the folder (as an absolute path) as `cuda_home=` in `BUILD-INFO.txt`, and `start.sh` (and `verify.sh --smoke`, which starts the server through `start.sh`) puts that toolkit's `lib64` in front of `LD_LIBRARY_PATH` for the server process only (nothing else changes; this lookup has so far been checked offline only, see the status above). If you start a server without `--work-dir`, or `nvcc` was on `PATH` but the CUDA libraries are not on the loader path, and you see `error while loading shared libraries: libcudart.so.13`, set `LD_LIBRARY_PATH` to the toolkit's `lib64` directory in your own shell. That is a shell variable, not a system change.
 - Smoke test of a running server: `curl -s http://127.0.0.1:8080/v1/models`, then one short `/v1/chat/completions` request.
-- The DFlash2 drafter is optional, not included and a separate download; see `README.md` for the flags and for which file we tested.
+- The DFlash2 drafter is optional, not included and a separate download; see `README.md` for the flags and for the two files that exist: the earlier file we measured with (SHA-256 `1a25c568…`) and the file offered on 18 December 2026 (SHA-256 `d169ad33…`), which we checked for equal output against the earlier file in two installation tests (one `tq1`, one `q2`, each on one RTX 5060 Ti) and for which we have no speed figure. A drafter changes the output (see `README.md`, "What we verified"): compare a run with a drafter only against a run with the same drafter. Check the SHA-256 of the drafter you use, report it, and publish no speed number for it as ours.
 
 ## 6. Stop conditions: stop and report, do not work around
 
@@ -107,4 +111,4 @@ Required: the server loads the model, answers the question "What is 12 times 12?
 
 ## 7. Report
 
-Report: GPU name and compute capability, CUDA and compiler versions, path (A or B), llama.cpp commit, the SHA-256 of the model file used, the output of `verify.sh` (with `--smoke` if you ran it), and anything you did not run. Say plainly what is untested: other GPUs and architectures, both patches together, DGX Spark, Mac, Windows. Do not publish speed numbers of your own as ours, and do not call a result verified if a check was skipped.
+Report: GPU name and compute capability, CUDA and compiler versions, path (A or B), llama.cpp commit, the SHA-256 of the model file used (and of the drafter file, if one was used), the output of `verify.sh` (with `--smoke` if you ran it), and anything you did not run. Say plainly what is untested: other GPUs and architectures, both patches together, DGX Spark, Mac, Windows. Do not publish speed numbers of your own as ours, and do not call a result verified if a check was skipped.

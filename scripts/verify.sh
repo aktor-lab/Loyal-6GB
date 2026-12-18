@@ -163,7 +163,7 @@ run_one() {
   local kernel="$1" log body resp i parsed
   log="$WORK/smoke-$VARIANT-kernel-$kernel-$(date +%Y%m%d-%H%M%S).log"
   require_new_path "$log"
-  local args=(--variant "$VARIANT" --model "$MODEL" --server-bin "$SERVER_BIN" --port "$PORT" --ctx "$CTX" --skip-model-hash)
+  local args=(--variant "$VARIANT" --work-dir "$WORK" --model "$MODEL" --server-bin "$SERVER_BIN" --port "$PORT" --ctx "$CTX" --skip-model-hash)
   if [[ "$VARIANT" == tq1 ]]; then args+=(--kernel "$kernel"); fi
   "$SCRIPT_DIR/start.sh" "${args[@]}" > "$log" 2>&1 &
   SERVER_PID=$!

@@ -31,6 +31,8 @@ JOBS=4
 ALLOW_UNTESTED=0
 DRY_RUN=0
 NO_BUILD=0
+CUDA_HOME_OPT=""
+CUDA_FROM=""
 
 usage() {
   cat <<'EOF'
@@ -52,6 +54,9 @@ Options:
   --python PATH         Python 3.10+ interpreter for the converter (default: python3).
   --jobs N              Parallel build jobs (default: 4).
   --no-build            Prepare and patch the source tree, but do not compile.
+  --cuda-home DIR       CUDA toolkit directory (the one with bin/nvcc), for a toolkit whose bin folder is not on PATH.
+                        Without it, and with no nvcc on PATH, the installer looks in $CUDA_HOME, $CUDA_PATH, /usr/local/cuda,
+                        /opt/cuda and /usr/local/cuda-<version>. It only changes PATH of this one run.
   --allow-untested-gpu  Continue on a GPU other than compute capability 12.0. Untested. Not for agents.
   --dry-run             Check this repository's files, print the plan, change nothing, use no network.
   -h, --help            Show this help.
@@ -70,6 +75,7 @@ while [[ $# -gt 0 ]]; do
     --python)             PYTHON_BIN="${2:-}"; shift 2 ;;
     --jobs)               JOBS="${2:-}"; shift 2 ;;
     --no-build)           NO_BUILD=1; shift ;;
+    --cuda-home)          CUDA_HOME_OPT="${2:-}"; shift 2 ;;
     --allow-untested-gpu) ALLOW_UNTESTED=1; shift ;;
     --dry-run)            DRY_RUN=1; shift ;;
     -h|--help)            usage; exit 0 ;;
@@ -131,8 +137,26 @@ fi
 info ""
 info "== Step 2: machine"
 [[ "$(uname -s)" == Linux ]] || die "this installer supports Linux only (tested: Linux with CUDA)"
-for t in git curl cmake nvcc nvidia-smi awk df; do need_cmd "$t"; done
+for t in git curl cmake nvidia-smi awk df; do need_cmd "$t"; done
 need_cmd c++
+# nvcc: on PATH, or from --cuda-home, or from the usual CUDA folders. Only PATH of this process changes; no system setting.
+if [[ -n "$CUDA_HOME_OPT" ]]; then
+  [[ -d "$CUDA_HOME_OPT" ]] || die "--cuda-home $CUDA_HOME_OPT is not a directory. Stop."
+  # An absolute path, so that BUILD-INFO.txt (read later by start.sh from any directory) and PATH do not depend on the current directory.
+  CUDA_HOME_OPT="$(cd "$CUDA_HOME_OPT" && pwd)"
+  [[ -x "$CUDA_HOME_OPT/bin/nvcc" ]] || die "--cuda-home $CUDA_HOME_OPT has no executable bin/nvcc. Stop."
+  CUDA_FROM="$CUDA_HOME_OPT"
+elif ! command -v nvcc >/dev/null 2>&1; then
+  CUDA_FROM="$(find_nvcc_dir || true)"
+  [[ -n "$CUDA_FROM" ]] || die "required tool not found: nvcc (not on PATH and not in the usual CUDA folders).
+Fix: put your CUDA toolkit's bin directory on PATH (for example: export PATH=/usr/local/cuda/bin:\$PATH)
+or pass --cuda-home DIR (the directory that contains bin/nvcc). Nothing was created. Stop."
+fi
+if [[ -n "$CUDA_FROM" ]]; then
+  PATH="$CUDA_FROM/bin:$PATH"; export PATH
+  info "nvcc from $CUDA_FROM/bin (used for this run only; PATH of this process, no system setting changed)"
+fi
+need_cmd nvcc
 info "nvcc:  $(nvcc --version | tail -n 1)"
 info "tested with CUDA 13.3 and GCC 14.2; other versions are untested"
 
@@ -277,6 +301,7 @@ INFO_FILE="$WORK/BUILD-INFO.txt"
   echo "loyal_patch_sha256=$LOYAL_PATCH_SHA256"
   echo "variant_patch_sha256=$PATCH_SHA"
   echo "cuda_arch=$ARCH"
+  echo "cuda_home=$CUDA_FROM"
   echo "built=$([[ "$NO_BUILD" -eq 1 ]] && echo no || echo yes)"
   echo "model_path=$MODEL_USE"
 } > "$INFO_FILE"
@@ -289,6 +314,11 @@ if [[ -n "$MODEL_USE" ]]; then
 else
   info "  No model file was prepared. Rerun with --model-file or --download-model into a new work directory,"
   info "  or prepare the model yourself as described in README.md."
+fi
+if [[ -n "$CUDA_FROM" ]]; then
+  info "  CUDA was taken from $CUDA_FROM, which is not on your PATH. The folder is recorded in BUILD-INFO.txt, and start.sh"
+  info "  (and verify.sh --smoke, which starts the server through start.sh) put its library folder in front of LD_LIBRARY_PATH for the server"
+  info "  process only (nothing else is changed). This lookup has so far been checked offline only, not on a GPU."
 fi
 if [[ "$VARIANT" == tq1 ]]; then
   info "  start.sh sets GGML_TQ1K_RPW1=$TQ1K_RPW1 and GGML_TQ1K_RPWN=$TQ1K_RPWN. Without them the patch is slower than what we measured."

@@ -39,6 +39,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ -z "$T" ]]; then T="$(mktemp -d "${TMPDIR:-/tmp}/loyal-offline-check.XXXXXXXX")"; else mkdir -- "$T" || { echo "--tmp must be a new directory" >&2; exit 2; }; fi
+# Normalise the path the same way the scripts do (cd + pwd). A TMPDIR with a trailing slash (the macOS default) would
+# otherwise give "…/T//loyal-offline-check.X", and the paths the scripts print (single slash) would not match the tests' own.
+T="$(cd "$T" && pwd)"
 case "$T" in "$ROOT_DIR"/*) echo "--tmp must be outside the repository" >&2; exit 2 ;; esac
 
 PASS=0; FAIL=0; SKIP=0
@@ -273,6 +276,67 @@ make_default_sandbox s1c; : > "$SB/work"
 out="$(env PATH="$ST:$PATH" "$SB/scripts/install.sh" --variant tq1 2>&1)"; rc=$?
 if [[ $rc -ne 0 && "$out" == *"not a directory"* && -f "$SB/work" && ! -s "$SB/work" ]]; then ok "default path: an existing file named work is not touched"; else bad "default path with a file named work" "exit $rc"$'\n'"$out"; fi
 
+# 4a3. nvcc not on PATH: the installer looks in the usual CUDA folders, accepts --cuda-home, or stops with a message that names the fix.
+# PATH is cut down to the stand-ins plus the system directories; the search folders are moved under a temporary prefix.
+make_default_sandbox s1d; ES="$SB"; EST="$ST"
+mv "$EST/nvcc" "$EST/nvcc.disabled"
+NOCUDA_PATH="$EST:/usr/bin:/bin"
+FAKE_ROOT="$T/s1d/root"; mkdir -p "$FAKE_ROOT/usr/local" "$FAKE_ROOT/opt"
+mk_fake_cuda() { # DIR VERSION-TEXT -> a toolkit directory with a stand-in nvcc
+  mkdir -p "$1/bin"
+  printf '#!/bin/sh\necho "Build %s (stand-in)"\n' "$2" > "$1/bin/nvcc"; chmod +x "$1/bin/nvcc"
+}
+if PATH="$NOCUDA_PATH" command -v nvcc >/dev/null 2>&1; then
+  skip "nvcc-not-on-PATH checks: the system directories already hold a real nvcc"
+else
+  out="$(env PATH="$NOCUDA_PATH" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" "$ES/scripts/install.sh" --variant tq1 --work-dir "$T/s1d/w-none" 2>&1)"; rc=$?
+  if [[ $rc -ne 0 && "$out" == *"required tool not found: nvcc"* && "$out" == *"--cuda-home"* && "$out" == *"export PATH="* && ! -e "$T/s1d/w-none" ]]; then
+    ok "no nvcc anywhere: install.sh stops, names the fix (PATH or --cuda-home) and creates nothing"
+  else bad "install.sh with no nvcc anywhere" "exit $rc"$'\n'"$out"; fi
+
+  mk_fake_cuda "$FAKE_ROOT/usr/local/cuda-12.9" "cuda_12.9"
+  mk_fake_cuda "$FAKE_ROOT/usr/local/cuda-13.3" "cuda_13.3"
+  mk_fake_cuda "$FAKE_ROOT/usr/local/cuda-13.10" "cuda_13.10"
+  out="$(env PATH="$NOCUDA_PATH" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" "$ES/scripts/install.sh" --variant tq1 --work-dir "$T/s1d/w-auto" 2>&1)"; rc=$?
+  if [[ "$out" == *"nvcc from $FAKE_ROOT/usr/local/cuda-13.10/bin"* && "$out" == *"cuda_13.10"* && "$out" == *"Step 3"* ]]; then
+    ok "nvcc found in /usr/local/cuda-<version>: the highest version wins (13.10 over 13.3 and 12.9), the run goes on to step 3"
+  else bad "install.sh auto-detects nvcc in the usual folders" "exit $rc"$'\n'"$out"; fi
+
+  mk_fake_cuda "$FAKE_ROOT/usr/local/cuda" "cuda_default_link"
+  out="$(env PATH="$NOCUDA_PATH" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" "$ES/scripts/install.sh" --variant tq1 --work-dir "$T/s1d/w-link" 2>&1)"
+  [[ "$out" == *"nvcc from $FAKE_ROOT/usr/local/cuda/bin"* ]] && ok "/usr/local/cuda is preferred over versioned folders" || bad "install.sh prefers /usr/local/cuda" "$out"
+
+  mk_fake_cuda "$T/s1d/own-cuda" "cuda_own"
+  out="$(env PATH="$NOCUDA_PATH" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" "$ES/scripts/install.sh" --variant tq1 --cuda-home "$T/s1d/own-cuda" --work-dir "$T/s1d/w-opt" 2>&1)"; rc=$?
+  if [[ "$out" == *"nvcc from $T/s1d/own-cuda/bin"* && "$out" == *"cuda_own"* && "$out" == *"Step 3"* ]]; then
+    ok "--cuda-home DIR is used before the usual folders"
+  else bad "install.sh --cuda-home" "exit $rc"$'\n'"$out"; fi
+  [[ -e "$T/s1d/w-opt/BUILD-INFO.txt" ]] && bad "BUILD-INFO.txt exists although the run was stopped before the build" || ok "the stand-in run stopped before the build, as intended"
+
+  # a relative --cuda-home is made absolute (BUILD-INFO.txt is read later from any directory), a missing one stops with a clear message
+  out="$(cd "$T/s1d" && env PATH="$NOCUDA_PATH" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" "$ES/scripts/install.sh" --variant tq1 --cuda-home own-cuda --work-dir "$T/s1d/w-rel" 2>&1)"; rc=$?
+  if [[ "$out" == *"nvcc from $T/s1d/own-cuda/bin"* && "$out" == *"cuda_own"* && "$out" == *"Step 3"* ]]; then
+    ok "a relative --cuda-home is resolved to an absolute path"
+  else bad "install.sh --cuda-home with a relative path" "exit $rc"$'\n'"$out"; fi
+  out="$(cd "$T/s1d" && env PATH="$NOCUDA_PATH" "$ES/scripts/install.sh" --variant tq1 --cuda-home no-such-dir --work-dir "$T/s1d/w-rel2" 2>&1)"; rc=$?
+  if [[ $rc -ne 0 && "$out" == *"--cuda-home no-such-dir is not a directory"* && ! -e "$T/s1d/w-rel2" ]]; then
+    ok "a --cuda-home that is not a directory stops with a clear message and creates nothing"
+  else bad "install.sh --cuda-home with a missing directory" "exit $rc"$'\n'"$out"; fi
+
+  mkdir -p "$T/s1d/emptydir/bin"
+  out="$(env PATH="$NOCUDA_PATH" "$ES/scripts/install.sh" --variant tq1 --cuda-home "$T/s1d/emptydir" --work-dir "$T/s1d/w-bad" 2>&1)"; rc=$?
+  if [[ $rc -ne 0 && "$out" == *"has no executable bin/nvcc"* && ! -e "$T/s1d/w-bad" ]]; then
+    ok "--cuda-home without bin/nvcc stops and creates nothing"
+  else bad "install.sh --cuda-home on a directory without nvcc" "exit $rc"$'\n'"$out"; fi
+fi
+LIBT=". '$ROOT_DIR/scripts/lib.sh'"
+mk_fake_cuda "$T/s1d/env-cuda" "cuda_env"
+out="$(env CUDA_HOME="$T/s1d/env-cuda" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" bash -c "$LIBT; find_nvcc_dir")"
+[[ "$out" == "$T/s1d/env-cuda" ]] && ok "find_nvcc_dir prefers \$CUDA_HOME over the fixed folders" || bad "find_nvcc_dir with CUDA_HOME" "$out"
+out="$(cd "$T/s1d" && env CUDA_HOME="env-cuda" LOYAL_CUDA_SEARCH_PREFIX="$FAKE_ROOT" bash -c "$LIBT; find_nvcc_dir")"
+[[ "$out" == "$T/s1d/env-cuda" ]] && ok "find_nvcc_dir turns a relative \$CUDA_HOME into an absolute path" || bad "find_nvcc_dir with a relative CUDA_HOME" "$out"
+expect_fail "find_nvcc_dir fails when nothing is there" "" env -u CUDA_HOME -u CUDA_PATH LOYAL_CUDA_SEARCH_PREFIX="$T/s1d/empty-prefix" bash -c "$LIBT; find_nvcc_dir"
+
 new_sandbox s2
 printf '\n# tampered\n' >> "$SB/patches/tq1.patch"
 expect_fail "install.sh stops when a patch was changed (SHA256SUMS)" "mismatch" "$SB/scripts/install.sh" --dry-run --variant tq1 --work-dir "$T/s2/w"
@@ -293,6 +357,17 @@ if [[ $rc -eq 0 && "$out" == *"env: none needed"* && "$out" != *GGML_TQ1K_RPW1* 
 expect_fail "start.sh stops on a model with the wrong hash" "mismatch" "$SB/scripts/start.sh" --variant tq1 --work-dir "$TWD" --model "$T/fake-q2.gguf" --dry-run
 expect_fail "start.sh refuses --kernel off for q2" "only for tq1" "$SB/scripts/start.sh" --variant q2 --work-dir "$QWD" --model "$T/fake-q2.gguf" --kernel off --dry-run
 expect_fail "start.sh needs a server binary" "work-dir" "$SB/scripts/start.sh" --variant tq1 --model "$T/fake-model.gguf" --dry-run
+# CUDA libraries: when BUILD-INFO.txt records a CUDA folder from outside PATH (cuda_home=), start.sh puts its lib64 in front of
+# LD_LIBRARY_PATH for the server process only. The "server" here is a small script that prints what it sees.
+mkdir -p "$T/s4/fakecuda/lib64"
+printf '#!/bin/sh\necho "SEEN_LD=${LD_LIBRARY_PATH:-}"\n' > "$T/s4/printld"; chmod +x "$T/s4/printld"
+cp -R "$QWD" "$T/s4/work-cuda"; echo "cuda_home=$T/s4/fakecuda" >> "$T/s4/work-cuda/BUILD-INFO.txt"
+out="$(env -u LD_LIBRARY_PATH "$SB/scripts/start.sh" --variant q2 --work-dir "$T/s4/work-cuda" --server-bin "$T/s4/printld" --model "$T/fake-q2.gguf" 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"SEEN_LD=$T/s4/fakecuda/lib64"* ]]; then ok "start.sh puts the recorded CUDA lib64 into LD_LIBRARY_PATH of the server process"; else bad "start.sh LD_LIBRARY_PATH from BUILD-INFO" "$out"; fi
+out="$(env LD_LIBRARY_PATH=/my/own/libs "$SB/scripts/start.sh" --variant q2 --work-dir "$T/s4/work-cuda" --server-bin "$T/s4/printld" --model "$T/fake-q2.gguf" 2>&1)"
+[[ "$out" == *"SEEN_LD=$T/s4/fakecuda/lib64:/my/own/libs"* ]] && ok "start.sh keeps the user's own LD_LIBRARY_PATH behind the CUDA folder" || bad "start.sh keeps the user's LD_LIBRARY_PATH" "$out"
+out="$(env -u LD_LIBRARY_PATH "$SB/scripts/start.sh" --variant q2 --work-dir "$QWD" --server-bin "$T/s4/printld" --model "$T/fake-q2.gguf" 2>&1)"
+[[ "$out" == *"SEEN_LD="* && "$out" != *"fakecuda"* && "$out" != *"LD_LIBRARY_PATH includes"* ]] && ok "start.sh leaves LD_LIBRARY_PATH alone when no CUDA folder was recorded" || bad "start.sh without a recorded CUDA folder" "$out"
 
 # 4c. verify.sh, static
 expect_ok   "verify.sh static check passes on a correct tq1 work dir" "$SB/scripts/verify.sh" --variant tq1 --work-dir "$TWD" --model "$T/fake-model.gguf"
