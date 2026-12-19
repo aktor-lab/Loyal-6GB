@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="assets/preview-banner.png" width="100%" alt="Loyal 6GB on CUDA — llama.cpp kernels for the RTX 5060 Ti 16 GB and RTX 5090">
+</p>
+
+<p align="center">
+  <strong><a href="https://aktorlab.com">Aktor Lab</a></strong> · <a href="https://github.com/Nipale-ai">Niklas Lenz (Nipale-ai)</a> · <a href="https://github.com/Maxrio9">Lasse (Maxrio9)</a>
+</p>
+
 # Loyal 6GB on CUDA
 
-**Aktor Lab** · contributors [Niklas Lenz (Nipale-ai)](https://github.com/Nipale-ai) and [Lasse (Maxrio9)](https://github.com/Maxrio9)
+[Quick start](#quick-start) · [Install with a coding agent](#option-2-install-with-your-coding-agent-copy-paste-prompt) · [Benchmarks](#measured-speed) · [Verification](#what-we-verified)
 
 Two small CUDA patches for [llama.cpp](https://github.com/ggml-org/llama.cpp) that change how the matrix-vector kernels read the weights of [LoyalAI's Loyal 6GB](https://huggingface.co/LoyalAI/loyal-6gb/tree/0508997ee518ecf7372cddf59200c83a694ab27f), plus a converter, an installer and checks. Both paths start with the same pinned build of llama.cpp and LoyalAI's own runtime patch.
 
@@ -188,21 +196,25 @@ Decode speed in tokens per second for one request at a time. Every column or row
 
 **Path A, `tq1.patch`, original TQ1_0 file, measured with `RPW1=1` `RPWN=4`.** Both columns with a drafter use the same DFlash2 drafter (3 draft tokens). We did not measure the patch without a drafter in a matched series.
 
-| GPU (context window) | LoyalAI kernel, no drafter | LoyalAI kernel + drafter | `tq1.patch` kernel + drafter |
-|---|---:|---:|---:|
-| RTX 5060 Ti 16 GB (98,304) | 30.9 | 24.4 | **43.0** (+77% vs. same drafter) |
-| RTX 5090 (132,096) | 86.3 | 72.8 | **112.5** (+54% vs. same drafter) |
+| GPU | Context | LoyalAI alone | LoyalAI + drafter | Patched + drafter | Change with drafter |
+|---|---:|---:|---:|---:|---:|
+| RTX 5060 Ti 16 GB | 98,304 | 30.9 | 24.4 | **43.0** | +77% |
+| RTX 5090 | 132,096 | 86.3 | 72.8 | **112.5** | +54% |
+
+The percentage compares the two runs with the same drafter. All speeds are in tokens per second.
 
 The patch was rebuilt from clean sources after these measurements and matched the measured build, see above.
 
 **Path B, `q2.patch`, repacked Q2_0 file.**
 
-| GPU (context window) | Setup | Unpatched Q2_0 kernel | With `q2.patch` |
-|---|---|---:|---:|
-| RTX 5060 Ti 16 GB (81,920) | no drafter, one run each | 43.00 | 45.23 (+5.2%) |
-| RTX 5060 Ti 16 GB (81,920) | drafter, one run each | 61.24 | 69.58 (+13.6%) |
-| RTX 5090 (132,096) | no drafter, two passes in A-B-B-A order | 120.25 | 123.65 (+2.8%) |
-| RTX 5090 (132,096) | drafter, two passes in A-B-B-A order | 163.84 | 168.96 (+3.1%, **not a proven gain**) |
+| GPU | Context | Drafter | Unpatched Q2_0 | Patched Q2_0 | Change |
+|---|---:|:---:|---:|---:|---:|
+| RTX 5060 Ti 16 GB | 81,920 | Off | 43.00 | **45.23** | +5.2% |
+| RTX 5060 Ti 16 GB | 81,920 | On | 61.24 | **69.58** | +13.6% |
+| RTX 5090 | 132,096 | Off | 120.25 | **123.65** | +2.8% |
+| RTX 5090 | 132,096 | On | 163.84 | **168.96** | +3.1% (inconclusive) |
+
+Speeds are in tokens per second. We ran each setup once on the RTX 5060 Ti and twice in A-B-B-A order on the RTX 5090. **The 3.1% difference on the RTX 5090 with the drafter is not a proven gain.**
 
 On both cards the unpatched baseline figures (43.00 and 61.24 on the RTX 5060 Ti, 120.25 and 163.84 on the RTX 5090) come from a build of the same llama.cpp commit that also carried our TQ1_0 addition (unused for a Q2_0 file). On the RTX 5060 Ti both sides are single runs, not interleaved. The two drafter figures are single runs; repeat runs of the unpatched side with the drafter gave 61.19 and 63.38, so read the gain as roughly 10 to 14%. On the RTX 5090 the runs with a drafter vary by up to 7% within one side, and the 95% interval of the difference includes zero. The RTX 5090 in this series ran at its 450 W power limit; we changed no clock or power setting for any of these runs. Prefill speed did not change measurably in the 5090 q2 series (+0.04% at a 32K prompt, no drafter).
 
