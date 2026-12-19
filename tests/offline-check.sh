@@ -311,6 +311,22 @@ else
   if [[ "$out" == *"nvcc from $T/s1d/own-cuda/bin"* && "$out" == *"cuda_own"* && "$out" == *"Step 3"* ]]; then
     ok "--cuda-home DIR is used before the usual folders"
   else bad "install.sh --cuda-home" "exit $rc"$'\n'"$out"; fi
+  # The installer must pass --cuda-home's runtime lib directory to child tools,
+  # even when CUDA exposes only the target lib directory (and also has stubs).
+  TEST_CUDA="$T/s1d/target-only-cuda"
+  mkdir -p "$TEST_CUDA/bin" "$TEST_CUDA/targets/x86_64-linux/lib" "$TEST_CUDA/targets/x86_64-linux/lib/stubs"
+  printf '#!/bin/sh\nprintf "%%s\\n" "${LD_LIBRARY_PATH-<unset>}" > "%s/seen-ld"\necho "Build fake nvcc"\n' "$T/s1d" > "$TEST_CUDA/bin/nvcc"
+  chmod +x "$TEST_CUDA/bin/nvcc"
+  out="$(env -u LD_LIBRARY_PATH PATH="$NOCUDA_PATH" "$ES/scripts/install.sh" --variant tq1 --cuda-home "$TEST_CUDA" --work-dir "$T/s1d/w-target-only" 2>&1)"; rc=$?
+  seen="$(cat "$T/s1d/seen-ld" 2>/dev/null || true)"
+  if [[ "$seen" == "$TEST_CUDA/targets/x86_64-linux/lib" && "$seen" != *stubs* && "$seen" != *: ]]; then
+    ok "install.sh passes target toolkit lib to nvcc child without inherited LD_LIBRARY_PATH or stubs"
+  else bad "install.sh target-only CUDA library path" "seen '$seen'"$'\n'"$out"; fi
+  out="$(env LD_LIBRARY_PATH=/foreign/lib PATH="$NOCUDA_PATH" "$ES/scripts/install.sh" --variant tq1 --cuda-home "$TEST_CUDA" --work-dir "$T/s1d/w-target-only-foreign" 2>&1)"; rc=$?
+  seen="$(cat "$T/s1d/seen-ld" 2>/dev/null || true)"
+  if [[ "$seen" == "$TEST_CUDA/targets/x86_64-linux/lib:/foreign/lib" && "$seen" != *stubs* && "$seen" != *: ]]; then
+    ok "install.sh prepends target toolkit lib and preserves foreign LD_LIBRARY_PATH"
+  else bad "install.sh target-only CUDA path with existing entry" "seen '$seen'"$'\n'"$out"; fi
   [[ -e "$T/s1d/w-opt/BUILD-INFO.txt" ]] && bad "BUILD-INFO.txt exists although the run was stopped before the build" || ok "the stand-in run stopped before the build, as intended"
 
   # a relative --cuda-home is made absolute (BUILD-INFO.txt is read later from any directory), a missing one stops with a clear message

@@ -157,6 +157,25 @@ if [[ -n "$CUDA_FROM" ]]; then
   info "nvcc from $CUDA_FROM/bin (used for this run only; PATH of this process, no system setting changed)"
 fi
 need_cmd nvcc
+# Make the selected toolkit's real runtime libraries available to tools launched
+# by this installer (notably the linker resolving CUDA shared-library deps).
+# This is process-local, preserves existing entries, and never selects stubs.
+CUDA_LIBDIRS=()
+if [[ -n "$CUDA_FROM" ]]; then
+  for d in "$CUDA_FROM/lib64" "$CUDA_FROM/targets/x86_64-linux/lib"; do
+    if [[ -d "$d" ]]; then
+      case ":${LD_LIBRARY_PATH:-}:" in
+        *":$d:"*) ;;
+        *) CUDA_LIBDIRS+=("$d") ;;
+      esac
+    fi
+  done
+fi
+if [[ ${#CUDA_LIBDIRS[@]} -gt 0 ]]; then
+  CUDA_LD_PREFIX="$(IFS=:; printf '%s' "${CUDA_LIBDIRS[*]}")"
+  export LD_LIBRARY_PATH="$CUDA_LD_PREFIX${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  info "LD_LIBRARY_PATH includes selected CUDA toolkit runtime libraries for this install process"
+fi
 info "nvcc:  $(nvcc --version | tail -n 1)"
 info "tested with CUDA 13.3 and GCC 14.2; other versions are untested"
 
