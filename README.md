@@ -69,6 +69,20 @@ Only after a clean pass, start the server with ./scripts/start.sh.
 Report the GPU, llama.cpp commit, model SHA-256 and verification result.
 ```
 
+### Check your speed
+
+*Optional.* With the server running, this measures your own machine in 1–2 minutes and writes a card you can keep or share. It runs locally and uploads nothing.
+
+```bash
+uvx --from git+https://github.com/aktor-lab/aktor-verify@v0.1.7 aktor-verify \
+  --url http://127.0.0.1:8080/v1 --recipe ./aktor.json \
+  --weights loyal-build.tq1/loyal-6gb.gguf --engine-version 1f1e6cb2 --yes
+```
+
+<img src="https://raw.githubusercontent.com/aktor-lab/aktor-verify/v0.1.7/docs/sample-card.png" alt="Sample card" width="300">
+
+*Sample card, to show the layout. More: [aktor-verify](https://github.com/aktor-lab/aktor-verify).*
+
 ## Measured speed
 
 Decode speed in tokens per second for one request at a time. All DFlash2 results used the [earlier drafter file](#optional-drafter) (`1a25c568…`). We have no speed measurements for its replacement (`d169ad33…`). Short prompt, 512 output tokens, thinking off, seed 42, sampling settings from LoyalAI's model card (not greedy), KV cache f16, one slot, same flags and same file on both sides of every comparison, builds from the same llama.cpp commit. Each cell is the mean of two passes unless marked. Results depend on the GPU, clocks, context and drafter settings.
@@ -245,20 +259,6 @@ The equalities hold within one setting. A drafter changes the computation: with 
 The first attempt stopped during server linking before reaching the model step. The successful Q2 attempt used the authenticated private GitHub clone on Mac and an identical Git bundle on Linux. `install.sh --variant q2 --cuda-home … --download-model --create-venv` checked the downloaded original’s pinned size (6,163,839,520 bytes) and SHA-256 (`fd6c4ab8…`) before use, then repacked it and checked the Q2 file’s size (7,874,329,120 bytes) and SHA-256 (`5d0d3033…`). No external CUDA search path was set. The CUDA build completed, `verify.sh` and `verify.sh --smoke` passed, and the separately started server returned exactly `144` to “What is 12 times 12?”. The server stopped cleanly. This was one Q2 installation test; it provides no new TQ1 result or speed measurement.
 
 **Lossless repack.** `repack_q2.py` changes only how the ternary tensors are stored. All 400 converted tensors matched bit for bit after decoding, all 451 other tensors matched byte for byte and 51 metadata entries matched. The Q2_0 computation uses different arithmetic than TQ1_0, so switching from the original file to the repack can change generated text. The 32-prompt checks above compare builds **within** each format, never across formats. The metadata is copied from the original, so identify the converted file by its name and checksum. The converted file we tested (SHA-256 `5d0d3033f9b829a74b25d1ee2272b0d3b224004d5f5c35605586ccff08e57001`) was made with an earlier version of `repack_q2.py` that differs from the one in this repository only by a comment line, the position of `import os` and the two-line overwrite guard. On 18 December 2026 `install.sh --variant q2` ran this version on the original file: the output has the same size and the same SHA-256, and is byte-identical to the earlier file (`cmp`).
-
-## Verify locally (`aktor-verify`)
-
-<img src="https://raw.githubusercontent.com/aktor-lab/aktor-verify/v0.1.7/docs/sample-card.png" alt="aktor-verify sample card" width="300" align="right">
-
-With the server running (`./scripts/start.sh`, port 8080), verify your own machine offline in about 1–2 minutes: a sealed `receipt.json` plus a `receipt.png` card, nothing is uploaded. It needs `uv`. This is a separate check from `./scripts/verify.sh`, which checks the build and the model file before the start.
-
-```bash
-uvx --from git+https://github.com/aktor-lab/aktor-verify@v0.1.7 aktor-verify \
-  --url http://127.0.0.1:8080/v1 --recipe ./aktor.json \
-  --weights loyal-build.tq1/loyal-6gb.gguf --engine-version 1f1e6cb2 --yes
-```
-
-Exit codes: `0` pass · `2` sanity check failed · `3` below the recipe's expected range · `1` tool error. `aktor.json` lists the two pinned model files (original and Q2_0 repack) and the llama.cpp commit; it holds no expected or reference speed yet, so exit `3` does not occur and the card shows no comparison. The receipt is self-reported. For the repack, give `--weights` the repacked file.
 
 ## License and credits
 
