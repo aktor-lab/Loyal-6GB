@@ -1,0 +1,14 @@
+{
+  "aktor_manifest": 1,
+  "recipe": "Loyal-6GB",
+  "tool_version": ">=0.1.5,<0.2",
+  "model": "loyal-6gb",
+  "model_aliases": ["loyal-6gb", "loyal-6gb.gguf", "loyal-6gb-q2_0-repack.gguf"],
+  "engine": {"name": "llama.cpp", "version": "1f1e6cb2"},
+  "weights_sha256": [
+    "fd6c4ab8bad7bd626b70c14fe139818b2501c54ced96130672afc01aed8ec079",
+    "5d0d3033f9b829a74b25d1ee2272b0d3b224004d5f5c35605586ccff08e57001"
+  ],
+  "thinking": "server default",
+  "request": {}
+}
